@@ -1,3 +1,4 @@
+from numbers import Real
 from typing import Union
 
 import cv2
@@ -30,7 +31,7 @@ def sahi_sliced_predict(
 ):
     try:
         from sahi import AutoDetectionModel
-        from sahi.predict import get_prediction, get_sliced_prediction
+        from sahi.predict import get_sliced_prediction
     except ImportError:
         raise ImportError("Please install SAHI library using 'pip install sahi'.")
 
@@ -52,7 +53,6 @@ def sahi_sliced_predict(
         overlap_width_ratio=overlap_width_ratio,
     )
 
-    result = get_prediction(image_path, detection_model)
     output = result.object_prediction_list
     boxes = []
     for i in output:
@@ -87,36 +87,47 @@ class SahiAutoSegmentation:
         save=False,
     ):
         read_image = load_image(source)
-        model = self.load_model(model_type)
-        predictor = SamPredictor(model)
-        predictor.set_image(read_image)
 
-        if type(input_box[0]) == list:
-            input_boxes, new_boxes = multi_boxes(input_box, predictor, read_image)
+        if input_box is None or len(input_box) == 0:
+            masks, iou_predictions, low_res_masks = [], [], []
+            input_boxes = []
+        else:
+            model = self.load_model(model_type)
+            predictor = SamPredictor(model)
+            predictor.set_image(read_image)
 
-            masks, iou_predictions, low_res_masks = predictor.predict_torch(
-                point_coords=None,
-                point_labels=None,
-                boxes=new_boxes,
-                multimask_output=False,
-            )
+            if isinstance(input_box[0], (list, tuple, np.ndarray)):
+                input_boxes, new_boxes = multi_boxes(input_box, predictor, read_image)
 
-        elif type(input_box[0]) == int:
-            input_boxes = np.array(input_box)[None, :]
+                masks, iou_predictions, low_res_masks = predictor.predict_torch(
+                    point_coords=None,
+                    point_labels=None,
+                    boxes=new_boxes,
+                    multimask_output=False,
+                )
 
-            masks, iou_predictions, low_res_masks = predictor.predict(
-                point_coords=input_point,
-                point_labels=input_label,
-                box=input_boxes,
-                multimask_output=multimask_output,
-            )
+            elif isinstance(input_box[0], Real) and not isinstance(input_box[0], bool):
+                input_boxes = np.array(input_box)[None, :]
+
+                masks, iou_predictions, low_res_masks = predictor.predict(
+                    point_coords=input_point,
+                    point_labels=input_label,
+                    box=input_boxes,
+                    multimask_output=multimask_output,
+                )
+            else:
+                raise ValueError(
+                    f"Unsupported input_box element type: {type(input_box[0])}"
+                )
 
         plt.figure(figsize=(10, 10))
         plt.imshow(read_image)
         for mask in masks:
-            plt_load_mask(mask.cpu().numpy(), plt.gca(), random_color=random_color)
+            mask_arr = mask.cpu().numpy() if hasattr(mask, "cpu") else mask
+            plt_load_mask(mask_arr, plt.gca(), random_color=random_color)
         for box in input_boxes:
-            plt_load_box(box.cpu().numpy(), plt.gca())
+            box_arr = box.cpu().numpy() if hasattr(box, "cpu") else box
+            plt_load_box(box_arr, plt.gca())
         plt.axis("off")
         if save:
             plt.savefig("output.png", bbox_inches="tight")
